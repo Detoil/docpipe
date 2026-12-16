@@ -48,7 +48,8 @@ def data_source(tmp_path):
     (src / "ops" / "process_notes.md").write_text(
         "# Order to cash\n\n"
         "## Step 1 — capture\nOrders are captured in Salesforce by the sales team.\n\n"
-        "## Step 2 — invoice\nFinance raises the invoice in Xero every Friday.\n"
+        "## Step 2 — invoice\nFinance raises the invoice in Xero every Friday.\n",
+        encoding="utf-8",
     )
     (src / "ops" / "handbook.txt").write_text(
         "Operations handbook 2023. Approvals above R50 000 go to the COO."
