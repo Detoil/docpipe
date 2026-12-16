@@ -1,0 +1,5 @@
+# pip-audit, the known-vulnerability check in the CI audit job.
+# Compiled with hashes into pip-audit.txt by ci/compile.sh;
+# see README.md. Wheels only: no package may build from source.
+--only-binary :all:
+pip-audit==2.10.1

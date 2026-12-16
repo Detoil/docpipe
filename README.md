@@ -332,3 +332,27 @@ pytest
 
 Tests cover the local stages and the batch request/response handling with
 faked API responses; no API key or network needed.
+`tests/conftest.py` enforces that: every test runs with `GEMINI_API_KEY` and
+`GOOGLE_API_KEY` unset and with internet sockets blocked.
+
+### Continuous integration
+
+`.github/workflows/ci.yml` runs on every pull request, every push to `main`,
+weekly and on demand:
+
+| Job | What it checks |
+| --- | --- |
+| `tests` | pytest on Python 3.10 and 3.14 on Ubuntu, and on macOS and Windows with Python 3.13, the newest version the launchers recommend |
+| `secrets` | gitleaks over the full git history. A key it finds is already public: revoke it, do not just remove it |
+| `audit` | pip-audit over the CI dependencies and the tools CI installs; fails on any known vulnerability not listed in `ci/pip-audit-ignore.txt` with a reason and a review date that has not passed |
+| `workflow-lint` | actionlint and zizmor over the workflows, and no `pull_request_target` |
+| `ci-ok` | Passes only when every job above passed or was skipped on purpose; the one check to make required |
+
+CI installs from `ci/requirements.txt`, compiled from `requirements.txt` and
+pytest with a SHA-256 hash for every package, wheels only. The launchers are
+unchanged and still install from `requirements.txt`. After changing
+`requirements.txt` or a pin under `ci/tools/`, run `./ci/compile.sh` and
+commit the result; the `audit` job fails while a compiled file is out of
+date. Every action is pinned to a full commit SHA and every downloaded tool
+to a version and SHA-256 checksum. The workflow has no secrets, so pull
+requests from forks run it as they are.

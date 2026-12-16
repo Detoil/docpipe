@@ -1,0 +1,5 @@
+# Known advisories CI's pip-audit is told to ignore, one per line:
+#   ADVISORY-ID | REVIEW-BY (YYYY-MM-DD) | reason
+# Each needs a reason and a review date. The audit job fails once a review
+# date has passed, so an ignore cannot quietly outlive its reason.
+# Prefer upgrading the package (./ci/compile.sh) to adding a line here.

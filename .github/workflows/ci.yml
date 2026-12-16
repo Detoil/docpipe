@@ -1,0 +1,213 @@
+# Continuous integration for every pull request and every push to main.
+# ci-ok is the single check to make required (see README.md, "Continuous
+# integration").
+#
+# docpipe is public: pull requests from forks run this workflow without
+# secrets. Keep it that way: no pull_request_target, no secrets, and tests
+# that never call Gemini (tests/conftest.py blocks the network and the key).
+name: CI
+
+on:
+  # No `edited`: a description edit would run everything again.
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  # Weekly, so a new advisory against an unchanged dependency turns up within
+  # a week, and on demand.
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Downloaded tools, pinned by version and SHA-256 checksum (from each
+# project's published checksums). Bump a version and its checksums together.
+# zizmor and pip-audit are pinned with hashes in ci/tools/*.txt instead.
+env:
+  UV_VERSION: "0.13.15"
+  UV_SHA256_LINUX_X86_64: 0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
+  UV_SHA256_DARWIN_ARM64: fd5de59c5e2bb987ee79ecfc4176973a0ad0befa8a8833e2dbf09a17678a6c21
+  UV_SHA256_WINDOWS_X86_64: acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256_LINUX_X86_64: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256_LINUX_X86_64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest and newest Python that pyproject.toml allows, on Linux.
+          - os: ubuntu-24.04
+            python: "3.10"
+            uv_checksum: UV_SHA256_LINUX_X86_64
+          - os: ubuntu-24.04
+            python: "3.14"
+            uv_checksum: UV_SHA256_LINUX_X86_64
+          # The launchers and the conversion worker run on macOS and Windows
+          # too, with the newest Python the launchers recommend (docpipe.bat).
+          - os: macos-15
+            python: "3.13"
+            uv_checksum: UV_SHA256_DARWIN_ARM64
+          - os: windows-2025
+            python: "3.13"
+            uv_checksum: UV_SHA256_WINDOWS_X86_64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          checksum: ${{ env[matrix.uv_checksum] }}
+          enable-cache: false
+      - name: Install the pinned dependencies (hash-checked, wheels only)
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          uv venv --python "$PYTHON_VERSION" .venv
+          uv pip install --python .venv --require-hashes --only-binary :all: -r ci/requirements.txt
+      - name: pytest
+        env:
+          # docpipe runs from the checkout: installing it would need a build
+          # backend outside the hash-pinned set.
+          PYTHONPATH: src
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then py=.venv/Scripts/python.exe; else py=.venv/bin/python; fi
+          "$py" -m pytest -p no:cacheprovider
+
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: a key removed in a later commit is still public.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256_LINUX_X86_64}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+      - name: Scan the full git history for secrets
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --verbose --exit-code 1 .'
+
+  audit:
+    name: dependency audit (pip-audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          checksum: ${{ env.UV_SHA256_LINUX_X86_64 }}
+          enable-cache: false
+      - name: The hash-pinned files match a fresh compile
+        run: ./ci/compile.sh --check
+      - name: Install pip-audit (hash-pinned, wheels only)
+        run: |
+          uv venv --python 3.14 "$RUNNER_TEMP/pip-audit"
+          uv pip install --python "$RUNNER_TEMP/pip-audit" --require-hashes --only-binary :all: -r ci/tools/pip-audit.txt
+      - name: pip-audit (CI dependencies, and the tools CI installs)
+        run: |
+          # Every ignored advisory has a reason and a review date
+          # (ci/pip-audit-ignore.txt); a passed review date fails the job.
+          today="$(date -u +%F)"
+          ignores=()
+          while IFS='|' read -r id review reason; do
+            id="$(xargs <<<"$id")"; review="$(xargs <<<"$review")"; reason="$(xargs <<<"$reason")"
+            [ -z "$id" ] && continue
+            if [[ ! "$review" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [ -z "$reason" ]; then
+              echo "::error title=pip-audit ignore::$id needs a review date (YYYY-MM-DD) and a reason."
+              exit 1
+            fi
+            if [[ "$review" < "$today" ]]; then
+              echo "::error title=pip-audit ignore::The review date for $id ($review) has passed. Upgrade the package or review the ignore."
+              exit 1
+            fi
+            echo "Ignoring $id until $review: $reason"
+            ignores+=(--ignore-vuln "$id")
+          done < <(grep -Ev '^[[:space:]]*(#|$)' ci/pip-audit-ignore.txt || true)
+          for req in ci/requirements.txt ci/tools/pip-audit.txt ci/tools/zizmor.txt; do
+            echo "== $req"
+            "$RUNNER_TEMP/pip-audit/bin/pip-audit" --strict --require-hashes --disable-pip --progress-spinner off "${ignores[@]}" -r "$req"
+          done
+
+  workflow-lint:
+    name: workflow lint (actionlint, zizmor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install actionlint (checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o actionlint.tgz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256_LINUX_X86_64}  actionlint.tgz" | sha256sum -c -
+          tar -xzf actionlint.tgz actionlint
+      - name: actionlint
+        run: '"$RUNNER_TEMP/actionlint" -color'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          checksum: ${{ env.UV_SHA256_LINUX_X86_64 }}
+          enable-cache: false
+      - name: Install zizmor (hash-pinned, wheels only)
+        run: |
+          uv venv --python 3.14 "$RUNNER_TEMP/zizmor"
+          uv pip install --python "$RUNNER_TEMP/zizmor" --require-hashes --only-binary :all: -r ci/tools/zizmor.txt
+      - name: zizmor (workflow security audit)
+        run: '"$RUNNER_TEMP/zizmor/bin/zizmor" --offline --format=github .github/workflows'
+      - name: No pull_request_target workflows
+        run: |
+          if grep -rnE '^\s*pull_request_target\s*:' .github/workflows; then
+            echo "::error title=pull_request_target::docpipe is public; workflows may not use pull_request_target."
+            exit 1
+          fi
+
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [tests, secrets, audit, workflow-lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Every job passed or was skipped on purpose
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "Job results: $RESULTS"
+          if grep -Eq '"(failure|cancelled)"' <<<"$RESULTS"; then
+            echo "::error title=ci-ok::At least one job failed or was cancelled."
+            exit 1
+          fi
