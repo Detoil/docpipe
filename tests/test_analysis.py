@@ -125,8 +125,10 @@ def test_profile_is_a_fraction_of_the_source_file(data_source, data_project):
 
 
 def test_profile_recovers_columns_the_markdown_conversion_lost(data_project):
-    """MarkItDown flattens a CSV whose first row is a one-cell title into a
-    single column. The native reader is why the profile still has all five."""
+    """Older MarkItDown releases flattened a CSV whose first row is a one-cell
+    title into a single column. The profile comes from the native CSV reader,
+    so it has all five columns whatever the converted text holds; MarkItDown
+    0.1.10 keeps them in the text too, so the text is no longer asserted on."""
     profile_mod.run(data_project, data_project.config)
     conn = data_project.connect()
     row = conn.execute(
@@ -139,7 +141,6 @@ def test_profile_recovers_columns_the_markdown_conversion_lost(data_project):
     profile = adb.load_profile(row)
     assert profile["reader"] == "csv"
     assert len(profile["sheets"][0]["column_profiles"]) == 5
-    assert "amount" not in row["markdown"], "the converted text really did lose them"
 
 
 def test_text_profile_captures_headings(data_project):

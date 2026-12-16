@@ -1,0 +1,7 @@
+# The dependency set CI tests docpipe against, compiled with hashes into
+# requirements.txt by ci/compile.sh. The launchers (docpipe.sh,
+# docpipe.command, docpipe.bat) still install from the top-level
+# requirements.txt; this file only pins what CI runs, so a compromised or
+# re-uploaded release cannot slip into a CI run unnoticed.
+-r ../requirements.txt
+pytest>=8

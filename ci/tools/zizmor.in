@@ -1,0 +1,5 @@
+# zizmor, the workflow security audit in the CI workflow-lint job.
+# Compiled with hashes into zizmor.txt by ci/compile.sh;
+# see README.md. Wheels only: no package may build from source.
+--only-binary :all:
+zizmor==1.33.1

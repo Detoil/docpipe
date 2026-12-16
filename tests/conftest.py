@@ -1,9 +1,31 @@
 import json
+import socket
 
 import pytest
 
 from docpipe import convert, scan
 from docpipe.config import Config, Project
+
+
+@pytest.fixture(autouse=True)
+def no_network_and_no_api_key(monkeypatch):
+    """Tests never reach Gemini or any other host, and never need a key.
+
+    Without a key, gemini.get_client() refuses to build a client, so a test
+    that forgets to fake it fails instead of calling the API. Any attempt to
+    open an internet socket from the test process fails the same way.
+    """
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    real_connect = socket.socket.connect
+
+    def guarded_connect(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            raise RuntimeError(f"tests may not open network connections (tried {address!r})")
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
 
 
 @pytest.fixture
